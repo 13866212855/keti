@@ -42,14 +42,16 @@ COPY requirements.txt .
 # Install Python dependencies
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy backend application files
-COPY app.py init_db.py .env ./
+# Copy application files
+COPY app.py init_db.py init_db_simple.py test_db.py debug_app.py test_api.py .env ./
 
 # Copy built frontend files from frontend builder stage
 COPY --from=frontend-builder /app/dist /var/www/html
 
 # Create necessary directories
-RUN mkdir -p /app/uploads /var/log/supervisor /etc/supervisor/conf.d
+RUN mkdir -p /app/uploads /app/instance /var/log/supervisor /etc/supervisor/conf.d && \
+    chmod 755 /app/instance && \
+    chown -R root:root /app
 
 # Create nginx configuration file
 RUN cat > /etc/nginx/nginx.conf << 'EOF'
@@ -85,7 +87,7 @@ http {
         
         # API代理到Flask后端
         location /api/ {
-            proxy_pass http://localhost:5000;
+            proxy_pass http://127.0.0.1:5000;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -94,7 +96,7 @@ http {
         
         # 文件上传代理
         location /uploads/ {
-            proxy_pass http://localhost:5000;
+            proxy_pass http://127.0.0.1:5000;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -118,6 +120,7 @@ autostart=true
 autorestart=true
 stderr_logfile=/var/log/supervisor/nginx.err.log
 stdout_logfile=/var/log/supervisor/nginx.out.log
+user=root
 
 [program:flask]
 command=python app.py
@@ -127,10 +130,14 @@ autorestart=true
 stderr_logfile=/var/log/supervisor/flask.err.log
 stdout_logfile=/var/log/supervisor/flask.out.log
 environment=FLASK_ENV=production
+user=root
 EOF
 
-# Initialize database
-RUN python init_db.py
+# Skip database initialization during build
+# Database will be initialized at runtime
+
+# Fix Flask app.py for production
+RUN sed -i 's/app.run(debug=True, host="0.0.0.0", port=5000)/app.run(debug=False, host="0.0.0.0", port=5000)/' app.py
 
 # Set permissions
 RUN chown -R nginx:nginx /var/www/html && \
@@ -144,5 +151,5 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD curl -f http://localhost:8080/api/stages || exit 1
 
-# Start supervisor to manage processes
-CMD ["/usr/bin/supervisord", "-c", "/etc/supervisor/conf.d/supervisord.conf"]
+# Start supervisor and initialize database
+CMD ["sh", "-c", "cd /app && python init_db_simple.py && /usr/bin/supervisord -c /etc/supervisor/conf.d/supervisord.conf"]

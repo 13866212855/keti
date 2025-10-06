@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+import os
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
+
 from app import app, db, Stage, Task, User
 from werkzeug.security import generate_password_hash
 
 def init_database():
     """初始化数据库并填充数据"""
     with app.app_context():
+        # 确保instance目录存在
+        os.makedirs('instance', exist_ok=True)
+        
         # 删除所有表并重新创建
         db.drop_all()
         db.create_all()
